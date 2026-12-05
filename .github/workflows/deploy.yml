@@ -41,7 +41,9 @@ jobs:
 
       - name: Build miki_core JS/TS library
         working-directory: miki_core
-        run: ./gradlew jsProductionLibraryCompileSync --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew jsProductionLibraryCompileSync --stacktrace
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
