@@ -15,7 +15,8 @@ export interface AuthSession {
 }
 
 export const OWNER_EMAIL = (import.meta.env.VITE_OWNER_EMAIL || 'codigigo@gmail.com').trim().toLowerCase();
-const BUILD_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+const DEFAULT_GOOGLE_CLIENT_ID = '1044209684399-44pu5v84a2cpls4v5bmkq0dvd2r2vub8.apps.googleusercontent.com';
+const BUILD_CLIENT_ID = (import.meta.env.VITE_GOOGLE_CLIENT_ID || DEFAULT_GOOGLE_CLIENT_ID).trim();
 const CLIENT_ID_KEY = 'miki_google_client_id';
 const SESSION_KEY = 'miki_owner_session';
 

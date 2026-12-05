@@ -62,10 +62,10 @@ export const LoginGate: React.FC<Props> = ({ onAuthenticated }) => {
           {loading ? 'Google 인증 확인 중…' : 'Google 계정으로 로그인'}
         </button>
 
-        {showSetup ? (
+        {showSetup && (
           <div style={{ width: '100%', textAlign: 'left', display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
             <label style={{ fontSize: 11.5, color: 'var(--text-muted)', fontWeight: 600 }}>
-              Google OAuth Client ID (최초 1회 또는 GitHub Secret 설정)
+              Google OAuth Client ID
             </label>
             <input
               className="input"
@@ -74,10 +74,6 @@ export const LoginGate: React.FC<Props> = ({ onAuthenticated }) => {
               placeholder="1234567890-xxxx.apps.googleusercontent.com"
             />
           </div>
-        ) : (
-          <button className="btn-ghost" style={{ fontSize: 11.5 }} onClick={() => setShowSetup(true)}>
-            OAuth Client ID 변경
-          </button>
         )}
 
         {isLocalhost() && (
