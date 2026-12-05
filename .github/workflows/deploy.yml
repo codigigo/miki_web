@@ -1,0 +1,75 @@
+name: Deploy MIKI Web to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout miki_web
+        uses: actions/checkout@v4
+        with:
+          path: miki_web
+
+      - name: Checkout miki_core
+        uses: actions/checkout@v4
+        with:
+          repository: codigigo/miki_core
+          ref: main
+          path: miki_core
+
+      - name: Setup JDK 17 (for miki_core KMP JS build)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build miki_core JS/TS library
+        working-directory: miki_core
+        run: ./gradlew jsProductionLibraryCompileSync --stacktrace
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install and build miki_web
+        working-directory: miki_web
+        env:
+          VITE_BASE_PATH: /miki_web/
+          VITE_GOOGLE_CLIENT_ID: ${{ secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_OWNER_EMAIL: ${{ secrets.VITE_OWNER_EMAIL }}
+        run: |
+          npm install
+          npm run build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: miki_web/dist
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
