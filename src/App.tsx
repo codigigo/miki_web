@@ -16,7 +16,7 @@ import {
 import { mikiCore, RawPageInput, WikiPage } from './core/mikiCore';
 import { AuthSession, clearSession, loadSavedSession } from './platform/auth';
 import { deleteWorkspacePage, listWorkspacePages, loadSettings, loadWorkspaces, saveSettings, saveWorkspacePage, saveWorkspaces, seedIfEmpty, WebSettings, Workspace } from './platform/storage';
-import { syncWorkspaceWithDrive } from './platform/drive';
+import { syncAllWorkspacesWithDrive } from './platform/drive';
 import { AskResult, askWiki, ingestToWiki } from './platform/llm';
 import { LoginGate } from './components/LoginGate';
 import { GraphCanvas } from './components/GraphCanvas';
@@ -36,6 +36,7 @@ export const App: React.FC = () => {
 
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string>('로컬 저장됨');
+  const [autoSyncedToken, setAutoSyncedToken] = useState<string | null>(null);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const [ingestOpen, setIngestOpen] = useState(false);
@@ -69,10 +70,44 @@ export const App: React.FC = () => {
     r.setProperty('--grad', `linear-gradient(135deg, ${t.gradientStart}, ${t.gradientEnd})`);
   }, [settings.themeId, themes]);
 
-  // Load workspace pages from IndexedDB
+  // Load workspace pages from IndexedDB (and auto-sync from Google Drive on login)
   useEffect(() => {
     if (!session) return;
-    seedIfEmpty(activeWsId).then((list) => {
+    if (session.accessToken && autoSyncedToken !== session.accessToken) {
+      setAutoSyncedToken(session.accessToken);
+      setSyncing(true);
+      setSyncStatus('Drive 불러오는 중…');
+      syncAllWorkspacesWithDrive(session.accessToken, workspaces, activeWsId)
+        .then(async (res) => {
+          setWorkspaces(res.workspaces);
+          setActiveWsId(res.activeWsId);
+          setSettings(res.settings);
+          let list = res.activePages;
+          if (list.length === 0 && res.driveFolderCount === 0) {
+            list = await seedIfEmpty(res.activeWsId);
+          }
+          setPages(list);
+          const first = list.find((p) => p.path === activePath) || list.find((p) => !p.path.startsWith('raw/')) || list[0];
+          if (first) {
+            setActivePath(first.path);
+            setEditorText(first.raw);
+          }
+          setSyncStatus(
+            res.driveFolderCount === 0
+              ? 'Drive에 Miki 폴더 없음 (모바일에서 먼저 동기화)'
+              : `동기화 완료 · ${res.workspaces.length}개 (↑${res.uploaded} ↓${res.downloaded})`
+          );
+        })
+        .catch(async (e) => {
+          setSyncStatus(e instanceof Error ? e.message : '동기화 오류');
+          const list = await seedIfEmpty(activeWsId);
+          setPages(list);
+        })
+        .finally(() => setSyncing(false));
+      return;
+    }
+
+    (session.isLocalPreview ? seedIfEmpty(activeWsId) : listWorkspacePages(activeWsId)).then((list) => {
       setPages(list);
       const first = list.find((p) => p.path === activePath) || list.find((p) => !p.path.startsWith('raw/')) || list[0];
       if (first) {
@@ -150,9 +185,21 @@ export const App: React.FC = () => {
     setSyncing(true);
     setSyncStatus('Drive 동기화 중…');
     try {
-      const res = await syncWorkspaceWithDrive(session.accessToken, activeWsId, activeWs.name);
-      setPages(res.pages);
-      setSyncStatus(`동기화 완료 (↑${res.uploaded} ↓${res.downloaded})`);
+      const res = await syncAllWorkspacesWithDrive(session.accessToken, workspaces, activeWsId);
+      setWorkspaces(res.workspaces);
+      setActiveWsId(res.activeWsId);
+      setSettings(res.settings);
+      setPages(res.activePages);
+      const first = res.activePages.find((p) => p.path === activePath) || res.activePages.find((p) => !p.path.startsWith('raw/')) || res.activePages[0];
+      if (first) {
+        setActivePath(first.path);
+        setEditorText(first.raw);
+      }
+      setSyncStatus(
+        res.driveFolderCount === 0
+          ? 'Drive에 Miki 폴더 없음'
+          : `동기화 완료 · ${res.workspaces.length}개 (↑${res.uploaded} ↓${res.downloaded})`
+      );
     } catch (e) {
       setSyncStatus(e instanceof Error ? e.message : '동기화 오류');
     } finally {
@@ -209,7 +256,7 @@ export const App: React.FC = () => {
   };
 
   const updateSettings = (patch: Partial<WebSettings>) => {
-    const next = { ...settings, ...patch };
+    const next: WebSettings = { ...settings, ...patch, updatedAt: Date.now() };
     setSettings(next);
     saveSettings(next);
   };

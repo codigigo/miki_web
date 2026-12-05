@@ -11,6 +11,7 @@ export interface WebSettings {
   apiKeys: Record<string, string>;
   themeId: string;
   wikiLanguage: string;
+  updatedAt?: number;
 }
 
 const DB_NAME = 'miki_web_db';
@@ -75,6 +76,25 @@ export async function deleteWorkspacePage(wsId: string, path: string): Promise<v
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
+}
+
+export async function clearWorkspacePages(wsId: string): Promise<void> {
+  const pages = await listWorkspacePages(wsId);
+  for (const p of pages) {
+    await deleteWorkspacePage(wsId, p.path);
+  }
+}
+
+const DEMO_SEED_MARKER = 'MIKI는 Android와 Web이 `miki_core` 엔진과 Google Drive를 공유해 지식을 축적합니다.';
+
+/** 로컬에 오직 초기 데모 시드 페이지만 들어있는지 판별 (실제 Drive 데이터 덮어쓰기 방지) */
+export function isDemoSeedOnly(pages: RawPageInput[]): boolean {
+  if (pages.length === 0) return false;
+  if (pages.length > 4) return false;
+  const seedPaths = new Set(['purpose.md', 'overview.md', 'log.md', '개념/llm-wiki.md']);
+  if (!pages.every((p) => seedPaths.has(p.path))) return false;
+  const demo = pages.find((p) => p.path === '개념/llm-wiki.md');
+  return Boolean(demo && demo.raw.includes(DEMO_SEED_MARKER));
 }
 
 export async function seedIfEmpty(wsId: string): Promise<RawPageInput[]> {
