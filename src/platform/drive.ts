@@ -156,10 +156,21 @@ interface CloudSettingsPayload {
   themePreset: string;
   wikiLanguage: string;
   provider: string;
+  apiKeys?: Record<string, string>;
   workspaces?: Array<{ id?: string; name: string; icon?: string }>;
 }
 
 const SETTINGS_FILE_NAME = '_miki_settings.json';
+
+function cleanApiKeys(keys?: Record<string, string>): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (!keys) return out;
+  for (const [k, v] of Object.entries(keys)) {
+    const trimmed = (v || '').trim();
+    if (trimmed) out[k] = trimmed;
+  }
+  return out;
+}
 
 async function findFileInFolder(token: string, name: string, parentId: string): Promise<DriveFile | null> {
   const safeName = name.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
@@ -197,6 +208,7 @@ async function syncSettingsWithDrive(
 ): Promise<{ settings: WebSettings; workspaces: Workspace[] }> {
   const local = loadSettings();
   const localUpdatedAt = local.updatedAt || 0;
+  const localKeys = cleanApiKeys(local.apiKeys);
   const remoteFile = await findFileInFolder(token, SETTINGS_FILE_NAME, mikiRootId);
 
   let mergedSettings = local;
@@ -207,6 +219,7 @@ async function syncSettingsWithDrive(
       const raw = await downloadText(token, remoteFile.id);
       const remote = JSON.parse(raw) as Partial<CloudSettingsPayload>;
       const remoteUpdatedAt = remote.updatedAt || (remoteFile.modifiedTime ? Date.parse(remoteFile.modifiedTime) : 0);
+      const remoteKeys = cleanApiKeys(remote.apiKeys);
 
       if (remoteUpdatedAt > localUpdatedAt) {
         const validProvider = remote.provider === 'OPENAI' || remote.provider === 'GROK' || remote.provider === 'GEMINI'
@@ -217,18 +230,28 @@ async function syncSettingsWithDrive(
           themeId: remote.themePreset || local.themeId,
           wikiLanguage: remote.wikiLanguage || local.wikiLanguage,
           provider: validProvider,
+          apiKeys: { ...localKeys, ...remoteKeys },
           updatedAt: remoteUpdatedAt,
         };
         saveSettings(mergedSettings);
-      } else if (localUpdatedAt > remoteUpdatedAt) {
-        await uploadJsonFile(token, mikiRootId, SETTINGS_FILE_NAME, {
-          version: 1,
-          updatedAt: localUpdatedAt,
-          themePreset: local.themeId,
-          wikiLanguage: local.wikiLanguage,
-          provider: local.provider,
-          workspaces: workspaces.map((w) => ({ id: w.id, name: w.name, icon: w.icon })),
-        } satisfies CloudSettingsPayload, remoteFile.id);
+      } else {
+        // 로컬이 최신이어도 비어 있는 API 키는 원격에서 채워줌
+        const combinedKeys = { ...remoteKeys, ...localKeys };
+        if (JSON.stringify(combinedKeys) !== JSON.stringify(localKeys)) {
+          mergedSettings = { ...local, apiKeys: combinedKeys };
+          saveSettings(mergedSettings);
+        }
+        if (localUpdatedAt > remoteUpdatedAt) {
+          await uploadJsonFile(token, mikiRootId, SETTINGS_FILE_NAME, {
+            version: 1,
+            updatedAt: localUpdatedAt,
+            themePreset: mergedSettings.themeId,
+            wikiLanguage: mergedSettings.wikiLanguage,
+            provider: mergedSettings.provider,
+            apiKeys: combinedKeys,
+            workspaces: workspaces.map((w) => ({ id: w.id, name: w.name, icon: w.icon })),
+          } satisfies CloudSettingsPayload, remoteFile.id);
+        }
       }
 
       // Apply workspace icons from cloud metadata
@@ -242,13 +265,14 @@ async function syncSettingsWithDrive(
     } catch {
       // ignore malformed remote settings
     }
-  } else if (localUpdatedAt > 0) {
+  } else if (localUpdatedAt > 0 || Object.keys(localKeys).length > 0) {
     await uploadJsonFile(token, mikiRootId, SETTINGS_FILE_NAME, {
       version: 1,
-      updatedAt: localUpdatedAt,
+      updatedAt: localUpdatedAt || Date.now(),
       themePreset: local.themeId,
       wikiLanguage: local.wikiLanguage,
       provider: local.provider,
+      apiKeys: localKeys,
       workspaces: workspaces.map((w) => ({ id: w.id, name: w.name, icon: w.icon })),
     } satisfies CloudSettingsPayload);
   }
