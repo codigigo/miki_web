@@ -533,6 +533,11 @@ export const App: React.FC = () => {
                 </div>
               </React.Fragment>
             ))}
+            {asking && (
+              <div className="msg-ai" style={{ color: 'var(--text-muted)' }}>
+                ✨ AI가 위키를 분석하고 있습니다…
+              </div>
+            )}
           </div>
           <div className="chat-input-wrap">
             <input
