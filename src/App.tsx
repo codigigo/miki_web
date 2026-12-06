@@ -119,7 +119,13 @@ export const App: React.FC = () => {
           );
         })
         .catch(async (e) => {
-          setSyncStatus(e instanceof Error ? e.message : '동기화 오류');
+          const msg = e instanceof Error ? e.message : '동기화 오류';
+          if (msg.includes('401')) {
+            clearSession(session);
+            setSession(null);
+            return;
+          }
+          setSyncStatus(msg);
           const list = await seedIfEmpty(activeWsId);
           setPages(list);
         })
