@@ -231,7 +231,9 @@ export const App: React.FC = () => {
           : `동기화 완료 · ${res.workspaces.length}개 (↑${res.uploaded} ↓${res.downloaded})`
       );
     } catch (e) {
-      setSyncStatus(e instanceof Error ? e.message : '동기화 오류');
+      const msg = e instanceof Error ? e.message : '동기화 오류';
+      setSyncStatus(msg);
+      if (msg.includes('저장 공간이 부족')) alert(msg);
     } finally {
       setSyncing(false);
     }

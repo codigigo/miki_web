@@ -339,6 +339,25 @@ async function syncOneFolder(
   return { uploaded, downloaded, pages: await listWorkspacePages(wsId) };
 }
 
+const MIN_REQUIRED_BYTES = 1024 * 1024; // 1MB
+
+async function checkDriveStorageQuota(token: string): Promise<void> {
+  try {
+    const data = await driveJson<{ storageQuota?: { limit?: string; usage?: string } }>(
+      `${DRIVE_API}/about?fields=storageQuota(limit,usage)`,
+      token
+    );
+    const limit = Number(data.storageQuota?.limit || 0);
+    const usage = Number(data.storageQuota?.usage || 0);
+    if (limit > 0 && limit - usage < MIN_REQUIRED_BYTES) {
+      const remainKb = Math.max(0, Math.floor((limit - usage) / 1024));
+      throw new Error(`Google Drive 저장 공간이 부족합니다 (남은 용량: ${remainKb}KB). 공간을 확보한 뒤 다시 동기화해 주세요.`);
+    }
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('저장 공간이 부족')) throw e;
+  }
+}
+
 /**
  * Android MIKI 앱과 동일한 Google Drive `Miki/<워크스페이스명>/` 구조를 자동 탐색하여
  * 모든 워크스페이스를 양방향 동기화합니다.
@@ -348,6 +367,7 @@ export async function syncAllWorkspacesWithDrive(
   currentWorkspaces: Workspace[],
   currentActiveWsId: string
 ): Promise<AllWorkspacesSyncSummary> {
+  await checkDriveStorageQuota(token);
   const mikiRoot = await findOrCreateFolder(token, 'Miki');
   const remoteFolders = await listSubfolders(token, mikiRoot);
 
