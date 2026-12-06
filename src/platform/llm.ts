@@ -181,7 +181,7 @@ export async function ingestToWiki(
     .map((p) => p.path)
     .join(', ');
   const today = new Date().toISOString().slice(0, 10);
-  const system = `너는 개인 지식 위키 사서다. ${settings.wikiLanguage}로 깔끔한 마크다운 위키 페이지 1개를 작성한다. frontmatter(title, type: concept, tags, created: ${today}, updated: ${today}, summary)를 반드시 포함하고 관련 기존 페이지가 있으면 [[경로]] 위키링크로 연결하라. 코드펜스 없이 마크다운만 출력한다.`;
+  const system = `너는 개인 지식 위키 사서다. ${settings.wikiLanguage}로 깔끔한 마크다운 위키 페이지 1개를 작성한다. frontmatter(title, type: concept, tags, created: ${today}, updated: ${today}, summary, related)를 반드시 포함하고 관련 기존 페이지나 등장하는 주요 인물([[인물/이름]])·주제 키워드가 있으면 [[경로]] 위키링크와 related로 양방향 연결하라. 코드펜스 없이 마크다운만 출력한다.`;
   const user = `[기존 페이지 경로] ${existingTitles || '(없음)'}\n\n[제목 힌트] ${titleHint}\n[새 자료]\n${content.slice(0, 15000)}`;
   const md = await callCloudLlm(settings, system, user);
   const cleanMd = md.replace(/^```(?:markdown|md)?\n?/i, '').replace(/\n?```$/, '').trim() + '\n';
