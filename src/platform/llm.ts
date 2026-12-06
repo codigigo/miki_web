@@ -57,6 +57,18 @@ async function discoverGeminiModel(apiKey: string): Promise<string | null> {
   }
 }
 
+function extractErrorMessage(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw) as { error?: { message?: string; status?: string } };
+    if (parsed.error?.message) {
+      return parsed.error.status ? `${parsed.error.status}: ${parsed.error.message}` : parsed.error.message;
+    }
+  } catch {
+    // fallback to raw text
+  }
+  return raw.slice(0, 300);
+}
+
 async function callGeminiOnce(
   apiKey: string,
   model: string,
@@ -67,7 +79,7 @@ async function callGeminiOnce(
 ): Promise<{ ok: boolean; status: number; text: string }> {
   const userParts: Array<Record<string, unknown>> = [];
   if (youtubeUrl) {
-    userParts.push({ file_data: { file_uri: youtubeUrl } });
+    userParts.push({ fileData: { fileUri: youtubeUrl } });
   }
   userParts.push({ text: userPrompt });
 
@@ -77,14 +89,14 @@ async function callGeminiOnce(
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        system_instruction: { parts: [{ text: system }] },
+        systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts: userParts }],
         generationConfig: { temperature: 0.25, maxOutputTokens },
       }),
     }
   );
   if (!res.ok) {
-    return { ok: false, status: res.status, text: (await res.text()).slice(0, 300) };
+    return { ok: false, status: res.status, text: extractErrorMessage(await res.text()) };
   }
   const data = (await res.json()) as { candidates?: { content?: { parts?: { text?: string }[] } }[] };
   return {
@@ -141,7 +153,9 @@ async function callCloudLlm(
         return r.text;
       }
       lastError = `Gemini ${r.status} (${model}): ${r.text}`;
-      if (r.status === 401 || r.status === 403) throw new Error(lastError);
+      if (r.status === 401 || r.status === 403 || /api[_ ]key[_ ]invalid|api key not valid/i.test(r.text)) {
+        throw new Error(`Gemini API 키가 올바르지 않습니다. 설정에서 키를 다시 확인해 주세요.\n(${r.text})`);
+      }
     }
     const discovered = await discoverGeminiModel(key);
     if (discovered && !candidates.includes(discovered)) {
@@ -186,8 +200,11 @@ export async function askWiki(settings: WebSettings, pages: RawPageInput[], ques
 }
 
 export function extractYouTubeUrl(text: string): string | null {
-  const m = text.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=[\w-]+[^\s]*|shorts\/[\w-]+|live\/[\w-]+)|youtu\.be\/[\w-]+)/i);
-  return m ? m[0] : null;
+  const m = text.match(
+    /https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^\s&#]*&)*v=([\w-]{11})|shorts\/([\w-]{11})|live\/([\w-]{11}))|youtu\.be\/([\w-]{11}))/i
+  );
+  const id = m?.[1] || m?.[2] || m?.[3] || m?.[4];
+  return id ? `https://www.youtube.com/watch?v=${id}` : null;
 }
 
 export interface IngestedPage {
