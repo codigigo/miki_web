@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Cloud,
@@ -37,6 +37,8 @@ export const App: React.FC = () => {
   const [syncing, setSyncing] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string>('로컬 저장됨');
   const [autoSyncedToken, setAutoSyncedToken] = useState<string | null>(null);
+  const autoSyncTimerRef = useRef<number | null>(null);
+  const handleSyncRef = useRef<() => Promise<void>>(async () => {});
   const [cmdOpen, setCmdOpen] = useState(false);
   const [cmdQuery, setCmdQuery] = useState('');
   const [ingestOpen, setIngestOpen] = useState(false);
@@ -117,6 +119,28 @@ export const App: React.FC = () => {
     });
   }, [session, activeWsId]);
 
+  // Cleanup pending 10s auto-sync timer on unmount or logout
+  useEffect(() => {
+    return () => {
+      if (autoSyncTimerRef.current !== null) {
+        window.clearTimeout(autoSyncTimerRef.current);
+        autoSyncTimerRef.current = null;
+      }
+    };
+  }, [session]);
+
+  const scheduleAutoSync = (delayMs = 10_000) => {
+    if (!session?.accessToken) return;
+    if (autoSyncTimerRef.current !== null) {
+      window.clearTimeout(autoSyncTimerRef.current);
+    }
+    setSyncStatus('10초 후 자동 동기화 예정…');
+    autoSyncTimerRef.current = window.setTimeout(() => {
+      autoSyncTimerRef.current = null;
+      void handleSyncRef.current();
+    }, delayMs);
+  };
+
   // Cmd+K shortcut
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -167,6 +191,7 @@ export const App: React.FC = () => {
     const now = Date.now();
     await saveWorkspacePage(activeWsId, activePath, next, now);
     setPages((prev) => prev.map((p) => (p.path === activePath ? { ...p, raw: next, mtime: now } : p)));
+    scheduleAutoSync(10_000);
   };
 
   const handleDeleteActive = async () => {
@@ -175,9 +200,14 @@ export const App: React.FC = () => {
     const next = await listWorkspacePages(activeWsId);
     setPages(next);
     setView('home');
+    scheduleAutoSync(10_000);
   };
 
   const handleSync = async () => {
+    if (autoSyncTimerRef.current !== null) {
+      window.clearTimeout(autoSyncTimerRef.current);
+      autoSyncTimerRef.current = null;
+    }
     if (!session.accessToken) {
       setSyncStatus('로컬 모드 (Google 로그인 시 Drive 동기화)');
       return;
@@ -206,6 +236,7 @@ export const App: React.FC = () => {
       setSyncing(false);
     }
   };
+  handleSyncRef.current = handleSync;
 
   const handleAsk = async (qOverride?: string) => {
     const q = (qOverride ?? chatInput).trim();
@@ -248,6 +279,7 @@ export const App: React.FC = () => {
       setIngestBody('');
       setIngestOpen(false);
       setView('editor');
+      scheduleAutoSync(10_000);
     } catch (e) {
       alert(e instanceof Error ? e.message : String(e));
     } finally {
@@ -259,6 +291,7 @@ export const App: React.FC = () => {
     const next: WebSettings = { ...settings, ...patch, updatedAt: Date.now() };
     setSettings(next);
     saveSettings(next);
+    scheduleAutoSync(10_000);
   };
 
   const contentPages = parsedPages.filter((p) => !p.path.startsWith('raw/') && !['index.md', 'log.md', 'SCHEMA.md', 'purpose.md', 'overview.md'].includes(p.path));
