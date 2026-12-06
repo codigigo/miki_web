@@ -464,4 +464,81 @@ export async function syncWorkspaceWithDrive(
   return syncOneFolder(token, wsId, wsFolder, false);
 }
 
-export { deleteWorkspacePage };
+/** Google Drive 파일/폴더를 휴지통으로 이동 */
+async function trashDriveItem(token: string, fileId: string): Promise<void> {
+  const res = await fetch(`${DRIVE_API}/files/${fileId}`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ trashed: true }),
+  });
+  if (!res.ok) throw new Error(`Drive trash failed (${res.status})`);
+}
+
+/** 워크스페이스 삭제 시 Google Drive의 Miki/<워크스페이스명> 폴더도 휴지통으로 이동 */
+export async function trashWorkspaceOnDrive(token: string, wsName: string): Promise<void> {
+  const mikiRoot = await findFolder(token, 'Miki');
+  if (!mikiRoot) return;
+  const wsFolder = await findFolder(token, wsName, mikiRoot);
+  if (wsFolder) {
+    await trashDriveItem(token, wsFolder);
+  }
+}
+
+/** 워크스페이스 이름 변경 시 Google Drive의 기존 폴더 이름을 제자리에서 변경 */
+export async function renameWorkspaceOnDrive(token: string, oldName: string, newName: string): Promise<void> {
+  if (oldName.trim() === newName.trim()) return;
+  const mikiRoot = await findFolder(token, 'Miki');
+  if (!mikiRoot) return;
+  const wsFolder = await findFolder(token, oldName, mikiRoot);
+  if (!wsFolder) return;
+  const res = await fetch(`${DRIVE_API}/files/${wsFolder}?fields=id,name`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: newName.trim() }),
+  });
+  if (!res.ok) throw new Error(`Drive rename failed (${res.status})`);
+}
+
+/** 위키 페이지 삭제 시 Google Drive의 해당 .md 파일도 휴지통으로 이동 (되살아남 방지) */
+export async function trashPageOnDrive(token: string, wsName: string, relPath: string): Promise<void> {
+  const mikiRoot = await findFolder(token, 'Miki');
+  if (!mikiRoot) return;
+  const wsFolder = await findFolder(token, wsName, mikiRoot);
+  if (!wsFolder) return;
+  const parts = relPath.split('/');
+  let parentId = wsFolder;
+  for (let i = 0; i < parts.length - 1; i++) {
+    const next = await findFolder(token, parts[i], parentId);
+    if (!next) return;
+    parentId = next;
+  }
+  const file = await findFileInFolder(token, parts[parts.length - 1], parentId);
+  if (file) {
+    await trashDriveItem(token, file.id);
+  }
+}
+
+/** PDF·문서 원본 파일을 Google Drive Miki/<워크스페이스명>/attachments/ 에 백업 */
+export async function uploadAttachmentToDrive(token: string, wsName: string, file: File): Promise<string> {
+  const mikiRoot = await findOrCreateFolder(token, 'Miki');
+  const wsFolder = await findOrCreateFolder(token, wsName, mikiRoot);
+  const attachFolder = await findOrCreateFolder(token, 'attachments', wsFolder);
+  const stamp = new Date().toISOString().slice(0, 16).replace('T', '-').replace(':', '');
+  const safeName = `${stamp}-${file.name.replace(/[/\\:*?"<>|]+/g, '_')}`;
+  const mime = file.type || (file.name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'application/octet-stream');
+
+  const meta = JSON.stringify({ name: safeName, parents: [attachFolder], mimeType: mime });
+  const form = new FormData();
+  form.append('metadata', new Blob([meta], { type: 'application/json' }));
+  form.append('file', file);
+
+  const res = await fetch(`${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id,name`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  if (!res.ok) throw new Error(`Drive attachment upload failed (${res.status})`);
+  return `attachments/${safeName}`;
+}
+
+export { clearWorkspacePages, deleteWorkspacePage };

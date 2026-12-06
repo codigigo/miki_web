@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   BookOpen,
   Cloud,
+  Edit3,
   Home,
   LogOut,
   Network,
+  Paperclip,
   Plus,
   RefreshCw,
   Search,
@@ -15,8 +17,15 @@ import {
 } from 'lucide-react';
 import { mikiCore, RawPageInput, WikiPage } from './core/mikiCore';
 import { AuthSession, clearSession, loadSavedSession } from './platform/auth';
-import { deleteWorkspacePage, listWorkspacePages, loadSettings, loadWorkspaces, saveSettings, saveWorkspacePage, saveWorkspaces, seedIfEmpty, WebSettings, Workspace } from './platform/storage';
-import { syncAllWorkspacesWithDrive } from './platform/drive';
+import { clearWorkspacePages, deleteWorkspacePage, listWorkspacePages, loadSettings, loadWorkspaces, saveSettings, saveWorkspacePage, saveWorkspaces, seedIfEmpty, WebSettings, Workspace } from './platform/storage';
+import { renameWorkspaceOnDrive, syncAllWorkspacesWithDrive, trashPageOnDrive, trashWorkspaceOnDrive, uploadAttachmentToDrive } from './platform/drive';
+
+const PRESET_ICONS = [
+  '📚', '🤖', '📈', '💰', '💻', '🛠', '💡',
+  '🎯', '📝', '🔬', '🧠', '🌐', '🚀', '⚡',
+  '📊', '🏢', '🎨', '🎬', '🎵', '✈️', '🏋️',
+  '🍳', '🌱', '🏠', '⚖️', '📰', '🔐', '⭐',
+];
 import { AskResult, askWiki, ingestToWiki } from './platform/llm';
 import { LoginGate } from './components/LoginGate';
 import { GraphCanvas } from './components/GraphCanvas';
@@ -44,7 +53,13 @@ export const App: React.FC = () => {
   const [ingestOpen, setIngestOpen] = useState(false);
   const [ingestTitle, setIngestTitle] = useState('');
   const [ingestBody, setIngestBody] = useState('');
+  const [ingestFile, setIngestFile] = useState<File | null>(null);
   const [ingesting, setIngesting] = useState(false);
+  const [aiToast, setAiToast] = useState<{ title: string; detail: string; done?: boolean } | null>(null);
+
+  const [wsEditOpen, setWsEditOpen] = useState(false);
+  const [wsEditName, setWsEditName] = useState('');
+  const [wsEditIcon, setWsEditIcon] = useState('📚');
 
   const [chatItems, setChatItems] = useState<AskResult[]>([]);
   const [chatInput, setChatInput] = useState('');
@@ -197,9 +212,52 @@ export const App: React.FC = () => {
   const handleDeleteActive = async () => {
     if (!confirm(`"${activePath}" 페이지를 삭제할까요?`)) return;
     await deleteWorkspacePage(activeWsId, activePath);
+    if (session.accessToken) {
+      await trashPageOnDrive(session.accessToken, activeWs.name, activePath).catch(() => {});
+    }
     const next = await listWorkspacePages(activeWsId);
     setPages(next);
     setView('home');
+    scheduleAutoSync(10_000);
+  };
+
+  const handleRenameWorkspace = async () => {
+    const newName = wsEditName.trim();
+    if (!newName) return;
+    const oldName = activeWs.name;
+    const nextList = workspaces.map((w) => (w.id === activeWs.id ? { ...w, name: newName, icon: wsEditIcon } : w));
+    setWorkspaces(nextList);
+    saveWorkspaces(nextList);
+    setWsEditOpen(false);
+    if (session.accessToken && oldName !== newName) {
+      setSyncStatus('Drive 폴더 이름 변경 중…');
+      await renameWorkspaceOnDrive(session.accessToken, oldName, newName).catch(() => {});
+    }
+    updateSettings({});
+  };
+
+  const handleDeleteWorkspace = async () => {
+    if (workspaces.length <= 1) {
+      alert('마지막 남은 워크스페이스는 삭제할 수 없습니다.');
+      return;
+    }
+    if (!confirm(`"${activeWs.name}" 워크스페이스와 Google Drive 폴더를 삭제할까요?`)) return;
+    const target = activeWs;
+    const remaining = workspaces.filter((w) => w.id !== target.id);
+    await clearWorkspacePages(target.id);
+    setWorkspaces(remaining);
+    saveWorkspaces(remaining);
+    setActiveWsId(remaining[0].id);
+    setView('home');
+    if (session.accessToken) {
+      setSyncStatus('Drive 워크스페이스 삭제 중…');
+      try {
+        await trashWorkspaceOnDrive(session.accessToken, target.name);
+        setSyncStatus(`"${target.name}" 삭제 완료`);
+      } catch (e) {
+        setSyncStatus(e instanceof Error ? e.message : 'Drive 삭제 오류');
+      }
+    }
     scheduleAutoSync(10_000);
   };
 
@@ -256,22 +314,39 @@ export const App: React.FC = () => {
   };
 
   const handleIngest = async () => {
-    if (!ingestBody.trim() || ingesting) return;
+    if ((!ingestBody.trim() && !ingestFile) || ingesting) return;
     setIngesting(true);
+    const titleHint = ingestTitle.trim() || ingestFile?.name.replace(/\.[^.]+$/, '') || '새 지식';
+    setAiToast({ title: 'MIKI AI · 위키 정리 중…', detail: titleHint });
     try {
+      let bodyText = ingestBody.trim();
+      let attachmentNote = '';
+      if (ingestFile) {
+        if (session.accessToken) {
+          setAiToast({ title: 'MIKI AI · 원본 문서 Drive 백업 중…', detail: ingestFile.name });
+          const attachPath = await uploadAttachmentToDrive(session.accessToken, activeWs.name, ingestFile);
+          attachmentNote = `\n\n> 원본 첨부: \`${attachPath}\`\n`;
+        }
+        if (!bodyText && /\.(txt|md|csv|json|yml|yaml|html)$/i.test(ingestFile.name)) {
+          bodyText = await ingestFile.text();
+        } else if (!bodyText) {
+          bodyText = `원본 파일: ${ingestFile.name} (${Math.round(ingestFile.size / 1024)}KB)${attachmentNote}`;
+        }
+      }
       const hasKey = Boolean((settings.apiKeys[settings.provider] || '').trim());
       if (hasKey) {
-        const res = await ingestToWiki(settings, pages, ingestTitle.trim() || '새 지식', ingestBody.trim());
+        setAiToast({ title: 'MIKI AI · 키워드·인물 연결 정리 중…', detail: titleHint });
+        const res = await ingestToWiki(settings, pages, titleHint, bodyText + attachmentNote);
         await saveWorkspacePage(activeWsId, res.path, res.raw);
         setPages(await listWorkspacePages(activeWsId));
         setActivePath(res.path);
         setEditorText(res.raw);
       } else {
-        const title = ingestTitle.trim() || ingestBody.trim().split('\n')[0].slice(0, 40);
+        const title = titleHint || bodyText.split('\n')[0].slice(0, 40);
         const slug = mikiCore.slugify(title);
         const path = `개념/${slug}.md`;
         const today = new Date().toISOString().slice(0, 10);
-        const raw = `---\ntitle: "${title.replace(/"/g, '\\"')}"\ntype: concept\ntags: [메모]\ncreated: ${today}\nupdated: ${today}\n---\n\n# ${title}\n\n${ingestBody.trim()}\n`;
+        const raw = `---\ntitle: "${title.replace(/"/g, '\\"')}"\ntype: concept\ntags: [메모]\ncreated: ${today}\nupdated: ${today}\n---\n\n# ${title}\n\n${bodyText}${attachmentNote}\n`;
         await saveWorkspacePage(activeWsId, path, raw);
         setPages(await listWorkspacePages(activeWsId));
         setActivePath(path);
@@ -279,10 +354,14 @@ export const App: React.FC = () => {
       }
       setIngestTitle('');
       setIngestBody('');
+      setIngestFile(null);
       setIngestOpen(false);
       setView('editor');
+      setAiToast({ title: '위키에 반영됨', detail: titleHint, done: true });
+      window.setTimeout(() => setAiToast(null), 4000);
       scheduleAutoSync(10_000);
     } catch (e) {
+      setAiToast(null);
       alert(e instanceof Error ? e.message : String(e));
     } finally {
       setIngesting(false);
@@ -334,29 +413,54 @@ export const App: React.FC = () => {
           <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 600 }}>Web · core {mikiCore.version()}</span>
         </div>
 
-        <select
-          className="pill-btn"
-          value={activeWsId}
-          onChange={(e) => {
-            if (e.target.value === '__new__') {
-              const name = prompt('새 워크스페이스 이름:');
-              if (name?.trim()) {
-                const ws: Workspace = { id: 'ws-' + Date.now(), name: name.trim(), icon: '🗂️' };
-                const next = [...workspaces, ws];
-                setWorkspaces(next);
-                saveWorkspaces(next);
-                setActiveWsId(ws.id);
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+          <select
+            className="pill-btn"
+            value={activeWsId}
+            onChange={(e) => {
+              if (e.target.value === '__new__') {
+                const name = prompt('새 워크스페이스 이름:');
+                if (name?.trim()) {
+                  const ws: Workspace = { id: 'ws-' + Date.now(), name: name.trim(), icon: '📚' };
+                  const next = [...workspaces, ws];
+                  setWorkspaces(next);
+                  saveWorkspaces(next);
+                  setActiveWsId(ws.id);
+                  scheduleAutoSync(10_000);
+                }
+              } else {
+                setActiveWsId(e.target.value);
               }
-            } else {
-              setActiveWsId(e.target.value);
-            }
-          }}
-        >
-          {workspaces.map((w) => (
-            <option key={w.id} value={w.id}>{w.icon} {w.name}</option>
-          ))}
-          <option value="__new__">＋ 새 워크스페이스…</option>
-        </select>
+            }}
+          >
+            {workspaces.map((w) => (
+              <option key={w.id} value={w.id}>{w.icon} {w.name}</option>
+            ))}
+            <option value="__new__">＋ 새 워크스페이스…</option>
+          </select>
+          <button
+            className="btn-ghost"
+            style={{ padding: '6px 8px' }}
+            title="워크스페이스 이름·아이콘 편집"
+            onClick={() => {
+              setWsEditName(activeWs.name);
+              setWsEditIcon(activeWs.icon);
+              setWsEditOpen(true);
+            }}
+          >
+            <Edit3 size={13} />
+          </button>
+          {workspaces.length > 1 && (
+            <button
+              className="btn-ghost"
+              style={{ padding: '6px 8px', color: '#fb7185' }}
+              title="현재 워크스페이스 삭제"
+              onClick={handleDeleteWorkspace}
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
+        </div>
 
         <div className="cmd-bar" onClick={() => setCmdOpen(true)}>
           <Search size={14} />
@@ -514,7 +618,7 @@ export const App: React.FC = () => {
             <div style={{ maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 16 }}>
               <h2 style={{ fontSize: 20, fontWeight: 800 }}>설정</h2>
               <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <strong style={{ fontSize: 14 }}>LLM 제공자 & API 키 (브라우저 로컬에만 저장)</strong>
+                <strong style={{ fontSize: 14 }}>LLM 제공자 & API 키 (Google Drive 동기화)</strong>
                 <select
                   className="input"
                   value={settings.provider}
@@ -531,6 +635,16 @@ export const App: React.FC = () => {
                   value={settings.apiKeys[settings.provider] || ''}
                   onChange={(e) => updateSettings({ apiKeys: { ...settings.apiKeys, [settings.provider]: e.target.value } })}
                 />
+                <label style={{ fontSize: 12.5, color: 'var(--text-muted)', fontWeight: 600 }}>위키 작성 언어</label>
+                <select
+                  className="input"
+                  value={settings.wikiLanguage}
+                  onChange={(e) => updateSettings({ wikiLanguage: e.target.value })}
+                >
+                  <option value="한국어">한국어</option>
+                  <option value="English">English</option>
+                  <option value="日本語">日本語</option>
+                </select>
                 <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   기본 모델 후보 (miki_core): {mikiCore.modelCandidates(settings.provider).slice(0, 3).join(' → ')}
                 </span>
@@ -621,12 +735,83 @@ export const App: React.FC = () => {
         </div>
       )}
 
+      {/* Floating AI Ingest Heads-Up Popup */}
+      {aiToast && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 66,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 80,
+            background: 'var(--surface-high)',
+            border: `1px solid ${aiToast.done ? 'var(--emerald)' : 'var(--primary)'}`,
+            borderRadius: 14,
+            padding: '10px 16px',
+            boxShadow: '0 10px 30px rgba(0,0,0,0.4)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            minWidth: 280,
+          }}
+        >
+          <Sparkles size={16} style={{ color: aiToast.done ? 'var(--emerald)' : 'var(--primary)' }} />
+          <div>
+            <div style={{ fontSize: 12.5, fontWeight: 700, color: aiToast.done ? 'var(--emerald)' : 'var(--primary)' }}>
+              {aiToast.title}
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{aiToast.detail}</div>
+          </div>
+        </div>
+      )}
+
+      {/* Workspace Edit Modal */}
+      {wsEditOpen && (
+        <div className="modal-bg" onClick={() => setWsEditOpen(false)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ fontSize: 16, fontWeight: 800 }}>워크스페이스 편집</h3>
+            <input
+              className="input"
+              placeholder="워크스페이스 이름"
+              value={wsEditName}
+              onChange={(e) => setWsEditName(e.target.value)}
+            />
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              {PRESET_ICONS.map((ic) => (
+                <button
+                  key={ic}
+                  className={wsEditIcon === ic ? 'btn-primary' : 'btn-ghost'}
+                  style={{ padding: '6px 9px', fontSize: 16 }}
+                  onClick={() => setWsEditIcon(ic)}
+                >
+                  {ic}
+                </button>
+              ))}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button className="btn-ghost" onClick={() => setWsEditOpen(false)}>취소</button>
+              <button className="btn-primary" onClick={handleRenameWorkspace} disabled={!wsEditName.trim()}>저장</button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Quick Ingest Modal */}
       {ingestOpen && (
         <div className="modal-bg" onClick={() => setIngestOpen(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ fontSize: 16, fontWeight: 800 }}>새 지식 추가 (메모 · 마크다운 · AI 정리)</h3>
+            <h3 style={{ fontSize: 16, fontWeight: 800 }}>새 지식 추가 (메모 · 문서 백업 · AI 정리)</h3>
             <input className="input" placeholder="제목 (선택 — 비우면 AI/자동 추출)" value={ingestTitle} onChange={(e) => setIngestTitle(e.target.value)} />
+            <label className="btn-ghost" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', width: 'fit-content' }}>
+              <Paperclip size={14} />
+              <span>{ingestFile ? `첨부됨: ${ingestFile.name}` : 'PDF · 문서 파일 첨부 (Drive attachments/ 원본 백업)'}</span>
+              <input
+                type="file"
+                accept=".pdf,.docx,.pptx,.xlsx,.txt,.md,.csv,.json"
+                style={{ display: 'none' }}
+                onChange={(e) => setIngestFile(e.target.files?.[0] || null)}
+              />
+            </label>
             <textarea
               className="input"
               rows={6}
