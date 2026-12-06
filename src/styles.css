@@ -1,20 +1,46 @@
 :root {
-  --bg: #090A0F;
-  --surface-low: #10111A;
-  --surface: #141522;
-  --surface-high: #1A1C2C;
-  --border: #26283C;
-  --text: #F1F1F8;
-  --text-muted: #B4B7CE;
-  --primary: #A78BFA;
-  --primary-bg: rgba(167, 139, 250, 0.14);
-  --secondary: #818CF8;
+  color-scheme: dark;
+  --bg: #0B1120;
+  --surface-low: #101828;
+  --surface: #151F32;
+  --surface-high: #1E293B;
+  --border: #263348;
+  --text: #F1F5F9;
+  --text-muted: #94A3B8;
+  --primary: #38BDF8;
+  --primary-bg: rgba(56, 189, 248, 0.14);
+  --secondary: #60A5FA;
   --emerald: #34D399;
   --amber: #F59E0B;
-  --grad: linear-gradient(135deg, #8B5CF6, #4F46E5);
+  --grad: linear-gradient(135deg, #0EA5E9, #2563EB);
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
+
+/* Sleek dark-theme scrollbars (WebKit/Chromium + Firefox) */
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--primary) 60%, rgba(148, 163, 184, 0.5));
+}
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+@supports (-moz-appearance: none) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+  }
+}
 html, body, #root { height: 100%; }
 body {
   font-family: -apple-system, BlinkMacSystemFont, "Pretendard", "Segoe UI", Roboto, sans-serif;
@@ -38,7 +64,7 @@ body {
   align-items: center;
   justify-content: center;
   padding: 24px;
-  background: radial-gradient(circle at 50% 10%, rgba(124, 58, 237, 0.2), transparent 55%), var(--bg);
+  background: radial-gradient(circle at 50% 10%, rgba(56, 189, 248, 0.18), transparent 55%), var(--bg);
 }
 .gate-card {
   width: 420px;
