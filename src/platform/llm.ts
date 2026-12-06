@@ -57,7 +57,20 @@ async function discoverGeminiModel(apiKey: string): Promise<string | null> {
   }
 }
 
-async function callGeminiOnce(apiKey: string, model: string, system: string, userPrompt: string): Promise<{ ok: boolean; status: number; text: string }> {
+async function callGeminiOnce(
+  apiKey: string,
+  model: string,
+  system: string,
+  userPrompt: string,
+  youtubeUrl?: string,
+  maxOutputTokens = 4096
+): Promise<{ ok: boolean; status: number; text: string }> {
+  const userParts: Array<Record<string, unknown>> = [];
+  if (youtubeUrl) {
+    userParts.push({ file_data: { file_uri: youtubeUrl } });
+  }
+  userParts.push({ text: userPrompt });
+
   const res = await fetch(
     `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
@@ -65,8 +78,8 @@ async function callGeminiOnce(apiKey: string, model: string, system: string, use
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: system }] },
-        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-        generationConfig: { temperature: 0.25, maxOutputTokens: 2048 },
+        contents: [{ role: 'user', parts: userParts }],
+        generationConfig: { temperature: 0.25, maxOutputTokens },
       }),
     }
   );
@@ -107,7 +120,12 @@ async function callOpenAiCompatOnce(
   return { ok: true, status: res.status, text: data.choices?.[0]?.message?.content?.trim() || '' };
 }
 
-async function callCloudLlm(settings: WebSettings, system: string, userPrompt: string): Promise<string> {
+async function callCloudLlm(
+  settings: WebSettings,
+  system: string,
+  userPrompt: string,
+  opts?: { youtubeUrl?: string; maxOutputTokens?: number }
+): Promise<string> {
   const provider = settings.provider;
   const key = (settings.apiKeys[provider] || '').trim();
   if (!key) throw new Error(`${provider} API 키가 설정되지 않았습니다. 설정에서 키를 입력해 주세요.`);
@@ -117,19 +135,17 @@ async function callCloudLlm(settings: WebSettings, system: string, userPrompt: s
 
   if (provider === 'GEMINI') {
     for (const model of candidates) {
-      const r = await callGeminiOnce(key, model, system, userPrompt);
+      const r = await callGeminiOnce(key, model, system, userPrompt, opts?.youtubeUrl, opts?.maxOutputTokens ?? 4096);
       if (r.ok) {
         setCachedModel(provider, model);
         return r.text;
       }
       lastError = `Gemini ${r.status} (${model}): ${r.text}`;
-      // 404/400 모델 미지원 오류면 다음 후보로 자동 폴백, 401/403 인증 오류면 즉시 중단
       if (r.status === 401 || r.status === 403) throw new Error(lastError);
     }
-    // 내장 후보가 모두 실패하면 Gemini API에서 사용 가능한 모델 목록을 동적으로 조회
     const discovered = await discoverGeminiModel(key);
     if (discovered && !candidates.includes(discovered)) {
-      const r = await callGeminiOnce(key, discovered, system, userPrompt);
+      const r = await callGeminiOnce(key, discovered, system, userPrompt, opts?.youtubeUrl, opts?.maxOutputTokens ?? 4096);
       if (r.ok) {
         setCachedModel(provider, discovered);
         return r.text;
@@ -169,25 +185,94 @@ export async function askWiki(settings: WebSettings, pages: RawPageInput[], ques
   return { question, answer, sources: hits.map((h) => h.page) };
 }
 
+export function extractYouTubeUrl(text: string): string | null {
+  const m = text.match(/https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?[^\s]*v=[\w-]+[^\s]*|shorts\/[\w-]+|live\/[\w-]+)|youtu\.be\/[\w-]+)/i);
+  return m ? m[0] : null;
+}
+
+export interface IngestedPage {
+  path: string;
+  raw: string;
+  title: string;
+}
+
 export async function ingestToWiki(
   settings: WebSettings,
   pages: RawPageInput[],
   titleHint: string,
   content: string
-): Promise<{ path: string; raw: string; title: string }> {
-  const existingTitles = pages
-    .filter((p) => !p.path.startsWith('raw/'))
-    .slice(0, 40)
+): Promise<{ pages: IngestedPage[]; logSummary: string }> {
+  const ytUrl = extractYouTubeUrl(content);
+  if (ytUrl && settings.provider !== 'GEMINI') {
+    throw new Error('유튜브 영상 분석은 Gemini API 키가 필요합니다. 설정에서 제공자를 Gemini로 선택해 주세요.');
+  }
+
+  const existingPaths = pages
+    .filter((p) => !p.path.startsWith('raw/') && !['index.md', 'log.md', 'SCHEMA.md', 'purpose.md', 'overview.md'].includes(p.path))
+    .slice(0, 60)
     .map((p) => p.path)
     .join(', ');
   const today = new Date().toISOString().slice(0, 10);
-  const system = `너는 개인 지식 위키 사서다. ${settings.wikiLanguage}로 깔끔한 마크다운 위키 페이지 1개를 작성한다. frontmatter(title, type: concept, tags, created: ${today}, updated: ${today}, summary, related)를 반드시 포함하고 관련 기존 페이지나 등장하는 주요 인물([[인물/이름]])·주제 키워드가 있으면 [[경로]] 위키링크와 related로 양방향 연결하라. 코드펜스 없이 마크다운만 출력한다.`;
-  const user = `[기존 페이지 경로] ${existingTitles || '(없음)'}\n\n[제목 힌트] ${titleHint}\n[새 자료]\n${content.slice(0, 15000)}`;
-  const md = await callCloudLlm(settings, system, user);
-  const cleanMd = md.replace(/^```(?:markdown|md)?\n?/i, '').replace(/\n?```$/, '').trim() + '\n';
-  const parsed = mikiCore.parsePage('개념/tmp.md', cleanMd);
-  const title = parsed.frontmatter.title || titleHint || '새 메모';
-  const slug = mikiCore.slugify(title);
-  const path = mikiCore.sanitizePath(`개념/${slug}.md`) || `개념/page-${Date.now()}.md`;
-  return { path, raw: cleanMd, title };
+
+  const system = `너는 개인 지식 그래프 위키(MIKI)를 구축하는 사서 에이전트다. 모든 페이지는 ${settings.wikiLanguage}로 작성한다.
+- 입력 자료(또는 첨부된 유튜브 영상)의 핵심 내용을 분석해 **원자적 키워드·인물 노드 4~8개**로 분해한다.
+- 주요 인물(발표자·출연자·저자·경영진·전문가 등)이 등장하면 반드시 \`인물/<이름>.md\` (\`type: entity\`) 노드를 만들고, 관련 주제·기업·개념 페이지와 \`[[카테고리/슬러그]]\` 및 \`related:\`로 양방향 연결한다.
+- 문서 파일명(\`*.pdf\` 등)이나 유튜브 영상 제목 자체는 절대 키워드 노드(\`entity\`/\`concept\`/\`topic\`)로 만들지 말고, 전체 요약 허브 페이지 1개만 \`type: source\`로 작성한다.
+- 각 키워드 페이지의 title은 12자 이내 간결한 고유 명사 키워드로 작성한다 ("새 지식", "OO 정리" 같은 일반 제목 금지).`;
+
+  const user = `오늘 날짜: ${today}
+[기존 위키 페이지 경로] ${existingPaths || '(없음)'}
+${titleHint && titleHint !== '새 지식' ? `[제목 힌트] ${titleHint}\n` : ''}${ytUrl ? `[유튜브 영상 URL] ${ytUrl}\n첨부된 유튜브 영상의 실제 내용을 분석해 주세요.\n` : ''}[입력 자료]
+${content.slice(0, 20000)}
+
+반드시 아래 블록 형식으로만 여러 파일을 출력하세요 (코드펜스 금지):
+<<<FILE path="카테고리/슬러그.md">>>
+---
+title: "12자 이내 키워드"
+type: entity | concept | topic | howto | source
+tags: [태그1, 태그2]
+related: [카테고리/다른노드]
+created: ${today}
+updated: ${today}
+summary: "핵심 1줄 요약"
+---
+
+# 제목
+(핵심 팩트 6~14줄, 본문 및 ## 관련 페이지에 [[카테고리/슬러그]] 위키링크 최소 2개 포함)
+<<<END>>>
+
+마지막에 한 줄 요약:
+<<<LOG>>>이번에 정리한 핵심 요약 1줄<<<END>>>`;
+
+  const out = await callCloudLlm(settings, system, user, {
+    youtubeUrl: ytUrl ?? undefined,
+    maxOutputTokens: 8192,
+  });
+
+  const fileRe = /<<<FILE\s+path="([^"]+)">>>\s*([\s\S]*?)<<<END>>>/g;
+  const written: IngestedPage[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = fileRe.exec(out)) !== null) {
+    const rawPath = m[1].trim();
+    const cleanPath = mikiCore.sanitizePath(rawPath.endsWith('.md') ? rawPath : `${rawPath}.md`);
+    if (!cleanPath || cleanPath.startsWith('raw/') || ['index.md', 'log.md', 'SCHEMA.md', 'purpose.md'].includes(cleanPath)) continue;
+    const rawMd = m[2].replace(/^```(?:markdown|md)?\n?/i, '').replace(/\n?```$/, '').trim() + '\n';
+    const parsed = mikiCore.parsePage(cleanPath, rawMd);
+    const title = parsed.frontmatter.title || cleanPath.split('/').pop()?.replace(/\.md$/, '') || cleanPath;
+    written.push({ path: cleanPath, raw: rawMd, title });
+  }
+
+  // Fallback if model returned a single markdown page without <<<FILE>>> delimiters
+  if (written.length === 0) {
+    const cleanMd = out.replace(/^```(?:markdown|md)?\n?/i, '').replace(/\n?```$/, '').trim() + '\n';
+    const parsed = mikiCore.parsePage('개념/tmp.md', cleanMd);
+    const title = parsed.frontmatter.title || (titleHint !== '새 지식' ? titleHint : '') || '메모';
+    const slug = mikiCore.slugify(title);
+    const path = mikiCore.sanitizePath(`개념/${slug}.md`) || `개념/page-${Date.now()}.md`;
+    written.push({ path, raw: cleanMd, title });
+  }
+
+  const logMatch = out.match(/<<<LOG>>>([\s\S]*?)<<<END>>>/);
+  const logSummary = logMatch?.[1]?.trim() || `${written[0]?.title || '새 자료'} 외 ${written.length}개 노드 정리`;
+  return { pages: written, logSummary };
 }

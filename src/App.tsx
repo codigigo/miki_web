@@ -389,12 +389,34 @@ export const App: React.FC = () => {
       }
       const hasKey = Boolean((settings.apiKeys[settings.provider] || '').trim());
       if (hasKey) {
-        setAiToast({ title: 'MIKI AI · 키워드·인물 연결 정리 중…', detail: titleHint });
+        setAiToast({ title: 'MIKI AI · 영상·자료 분석 및 그래프 노드 생성 중…', detail: titleHint });
         const res = await ingestToWiki(settings, pages, titleHint, bodyText + attachmentNote);
-        await saveWorkspacePage(activeWsId, res.path, res.raw);
-        setPages(await listWorkspacePages(activeWsId));
-        setActivePath(res.path);
-        setEditorText(res.raw);
+        const now = Date.now();
+        for (const item of res.pages) {
+          await saveWorkspacePage(activeWsId, item.path, item.raw, now);
+        }
+        // log.md 업데이트
+        const curLog = pages.find((p) => p.path === 'log.md')?.raw || '# 작업 기록 (log)\n';
+        const stamp = new Date(now).toISOString().slice(0, 16).replace('T', ' ');
+        const logEntry = `\n## [${stamp}] ingest | ${res.logSummary}\n${res.pages.map((p) => `- [[${p.path.replace(/\.md$/, '')}|${p.title}]]`).join('\n')}\n`;
+        await saveWorkspacePage(activeWsId, 'log.md', curLog.trimEnd() + '\n' + logEntry, now);
+
+        const nextPages = await listWorkspacePages(activeWsId);
+        setPages(nextPages);
+        const firstNonSource = res.pages.find((p) => !/type:\s*source/i.test(p.raw)) || res.pages[0];
+        if (firstNonSource) {
+          setActivePath(firstNonSource.path);
+          setEditorText(firstNonSource.raw);
+        }
+        setIngestTitle('');
+        setIngestBody('');
+        setIngestFile(null);
+        setIngestOpen(false);
+        setView('graph');
+        setAiToast({ title: `위키에 반영됨 · ${res.pages.length}개 노드 생성`, detail: res.logSummary, done: true });
+        window.setTimeout(() => setAiToast(null), 4500);
+        scheduleAutoSync(10_000);
+        return;
       } else {
         const title = titleHint || bodyText.split('\n')[0].slice(0, 40);
         const slug = mikiCore.slugify(title);
