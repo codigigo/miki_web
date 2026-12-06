@@ -13,10 +13,18 @@ export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage, onDeleteNode 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [catFilter, setCatFilter] = useState<string | null>(null);
+  const [showSources, setShowSources] = useState(false);
   const camRef = useRef({ scale: 1, ox: 0, oy: 0, dragging: false, lastX: 0, lastY: 0 });
 
   const { nodes, edges } = bundle.graph;
-  const cats = Array.from(new Set(nodes.map((n) => n.category)));
+  const hasKeywords = nodes.some((n) => n.type.toLowerCase() !== 'source');
+  const isNodeVisible = (n: (typeof nodes)[number]) => {
+    if (!showSources && hasKeywords && n.type.toLowerCase() === 'source') return false;
+    if (catFilter && n.category !== catFilter) return false;
+    return true;
+  };
+  const visibleNodes = nodes.filter((n) => showSources || !hasKeywords || n.type.toLowerCase() !== 'source');
+  const cats = Array.from(new Set(visibleNodes.map((n) => n.category)));
   const colorOf = (cat: string) => PALETTE[Math.max(0, cats.indexOf(cat)) % PALETTE.length];
 
   useEffect(() => {
@@ -87,7 +95,7 @@ export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage, onDeleteNode 
       edges.forEach((e, idx) => {
         const na = nodes[e.a];
         const nb = nodes[e.b];
-        if (catFilter && na.category !== catFilter && nb.category !== catFilter) return;
+        if (!isNodeVisible(na) || !isNodeVisible(nb)) return;
         const pa = pos[e.a];
         const pb = pos[e.b];
         const mx = (pa.x + pb.x) / 2;
@@ -132,7 +140,7 @@ export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage, onDeleteNode 
       // 3D Spherical Nodes
       const maxDeg = Math.max(1, ...nodes.map((n) => n.degree));
       nodes.forEach((n, i) => {
-        if (catFilter && n.category !== catFilter) return;
+        if (!isNodeVisible(n)) return;
         const p = pos[i];
         const baseR = (10 + 12 * Math.sqrt(n.degree / maxDeg)) * dpr * Math.min(1.3, Math.max(0.75, Math.sqrt(cam.scale)));
         const r = selected === i ? baseR * 1.18 : baseR;
@@ -179,7 +187,7 @@ export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage, onDeleteNode 
       cancelAnimationFrame(raf);
       window.removeEventListener('resize', resize);
     };
-  }, [bundle, selected, catFilter]);
+  }, [bundle, selected, catFilter, showSources]);
 
   const hitTest = (clientX: number, clientY: number): number | null => {
     const canvas = canvasRef.current;
@@ -191,6 +199,7 @@ export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage, onDeleteNode 
     const rx = Math.min(canvas.width, canvas.height) * 0.38 * cam.scale;
     const ry = rx;
     for (let i = 0; i < nodes.length; i++) {
+      if (!isNodeVisible(nodes[i])) continue;
       const nx = canvas.width / 2 + cam.ox + (bundle.positions[2 * i] || 0) * rx;
       const ny = canvas.height / 2 + cam.oy + (bundle.positions[2 * i + 1] || 0) * ry;
       if (Math.hypot(nx - x, ny - y) < 26 * devicePixelRatio) return i;
@@ -232,8 +241,17 @@ export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage, onDeleteNode 
 
       <div style={{ position: 'absolute', top: 16, left: 16, display: 'flex', gap: 8, flexWrap: 'wrap' }}>
         <button className="pill-btn" style={{ borderColor: catFilter === null ? 'var(--primary)' : undefined }} onClick={() => setCatFilter(null)}>
-          전체 ({nodes.length})
+          전체 ({visibleNodes.length})
         </button>
+        {nodes.some((n) => n.type.toLowerCase() === 'source') && (
+          <button
+            className="pill-btn"
+            style={{ borderColor: showSources ? 'var(--primary)' : undefined }}
+            onClick={() => setShowSources((v) => !v)}
+          >
+            자료 요약 포함
+          </button>
+        )}
         {cats.map((c) => (
           <button
             key={c}
