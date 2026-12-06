@@ -372,32 +372,37 @@ export async function syncAllWorkspacesWithDrive(
   const remoteFolders = await listSubfolders(token, mikiRoot);
 
   // 1. Drive의 Miki/ 하위 폴더들을 로컬 워크스페이스 목록에 병합
-  const mergedWorkspaces: Workspace[] = [...currentWorkspaces];
+  //    - 기존에 Drive와 동기화되었던 워크스페이스(id가 'ws_'로 시작하거나 'default')가
+  //      Drive에서 삭제되어 더 이상 존재하지 않으면 로컬에서도 깔끔히 제거 (되살아남 방지!)
   const folderIdByWsId = new Map<string, string>();
+  const remoteByName = new Map(remoteFolders.map((rf) => [rf.name.toLowerCase(), rf]));
+  const finalWorkspaces: Workspace[] = [];
+
+  for (const w of currentWorkspaces) {
+    const matched = remoteByName.get(w.name.toLowerCase());
+    if (matched) {
+      folderIdByWsId.set(w.id, matched.id);
+      finalWorkspaces.push(w);
+    } else if (remoteFolders.length > 0 && (w.id.startsWith('ws_') || w.id === 'default')) {
+      // 모바일/Drive에서 삭제된 워크스페이스 → 로컬 캐시도 함께 정리해 Drive에 되살리지 않음
+      await clearWorkspacePages(w.id);
+    } else {
+      // 웹에서 방금 새로 만든 미동기화 로컬 워크스페이스(ws-<timestamp>)만 유지
+      finalWorkspaces.push(w);
+    }
+  }
 
   for (const rf of remoteFolders) {
-    const existing = mergedWorkspaces.find((w) => w.name.toLowerCase() === rf.name.toLowerCase());
-    if (existing) {
-      folderIdByWsId.set(existing.id, rf.id);
-    } else {
+    const already = finalWorkspaces.some((w) => w.name.toLowerCase() === rf.name.toLowerCase());
+    if (!already) {
       const newId = rf.name === '기본 위키' ? 'default' : `ws_${rf.id}`;
-      const newWs: Workspace = { id: newId, name: rf.name, icon: '📚' };
-      mergedWorkspaces.push(newWs);
+      finalWorkspaces.push({ id: newId, name: rf.name, icon: '📚' });
       folderIdByWsId.set(newId, rf.id);
     }
   }
 
-  // Drive에 다른 워크스페이스가 있고, 로컬 'default(기본 위키)'에는 데모 시드만 있으며 Drive에 '기본 위키' 폴더가 없다면 제거
-  let finalWorkspaces = mergedWorkspaces;
-  if (remoteFolders.length > 0 && !folderIdByWsId.has('default')) {
-    const defLocal = await listWorkspacePages('default');
-    if (defLocal.length === 0 || isDemoSeedOnly(defLocal)) {
-      await clearWorkspacePages('default');
-      finalWorkspaces = mergedWorkspaces.filter((w) => w.id !== 'default');
-    }
-  }
   if (finalWorkspaces.length === 0) {
-    finalWorkspaces = [{ id: 'default', name: '기본 위키', icon: '📚' }];
+    finalWorkspaces.push({ id: 'default', name: '기본 위키', icon: '📚' });
   }
   saveWorkspaces(finalWorkspaces);
 
@@ -425,21 +430,21 @@ export async function syncAllWorkspacesWithDrive(
 
   // 3. 설정 파일(Miki/_miki_settings.json) 양방향 동기화 (테마/언어/프로바이더/워크스페이스 아이콘)
   const syncedMeta = await syncSettingsWithDrive(token, mikiRoot, finalWorkspaces);
-  finalWorkspaces = syncedMeta.workspaces;
-  saveWorkspaces(finalWorkspaces);
+  const syncedWorkspaces = syncedMeta.workspaces;
+  saveWorkspaces(syncedWorkspaces);
 
   // 4. 활성 워크스페이스 결정 (현재 활성 워크스페이스가 없거나 비어있으면 페이지가 있는 첫 워크스페이스로 전환)
-  let nextActiveId = finalWorkspaces.some((w) => w.id === currentActiveWsId)
+  let nextActiveId = syncedWorkspaces.some((w) => w.id === currentActiveWsId)
     ? currentActiveWsId
-    : finalWorkspaces[0].id;
+    : syncedWorkspaces[0].id;
   if ((pageCountByWsId.get(nextActiveId) || 0) === 0) {
-    const nonEmpty = finalWorkspaces.find((w) => (pageCountByWsId.get(w.id) || 0) > 0);
+    const nonEmpty = syncedWorkspaces.find((w) => (pageCountByWsId.get(w.id) || 0) > 0);
     if (nonEmpty) nextActiveId = nonEmpty.id;
   }
 
   const activePages = await listWorkspacePages(nextActiveId);
   return {
-    workspaces: finalWorkspaces,
+    workspaces: syncedWorkspaces,
     activeWsId: nextActiveId,
     uploaded: totalUploaded,
     downloaded: totalDownloaded,
