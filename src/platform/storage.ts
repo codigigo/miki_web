@@ -145,11 +145,11 @@ export function saveWorkspaces(list: Workspace[]): void {
 export function loadSettings(): WebSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
-    if (raw) return { provider: 'GEMINI', apiKeys: {}, themeId: 'NOVA_COSMIC', wikiLanguage: '한국어', ...JSON.parse(raw) };
+    if (raw) return { provider: 'GEMINI', apiKeys: {}, themeId: 'MIDNIGHT_OCEAN', wikiLanguage: '한국어', ...JSON.parse(raw) };
   } catch {
     // ignore
   }
-  return { provider: 'GEMINI', apiKeys: {}, themeId: 'NOVA_COSMIC', wikiLanguage: '한국어' };
+  return { provider: 'GEMINI', apiKeys: {}, themeId: 'MIDNIGHT_OCEAN', wikiLanguage: '한국어' };
 }
 
 export function saveSettings(s: WebSettings): void {
