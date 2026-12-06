@@ -6,9 +6,10 @@ const PALETTE = ['#A78BFA', '#34D399', '#FBBF24', '#60A5FA', '#F472B6', '#2DD4BF
 interface Props {
   bundle: GraphBundle;
   onOpenPage: (path: string) => void;
+  onDeleteNode?: (path: string) => void;
 }
 
-export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage }) => {
+export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage, onDeleteNode }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [catFilter, setCatFilter] = useState<string | null>(null);
@@ -259,6 +260,19 @@ export const GraphCanvas: React.FC<Props> = ({ bundle, onOpenPage }) => {
             </div>
           </div>
           <button className="btn-primary" onClick={() => onOpenPage(nodes[selected].path)}>페이지 열기</button>
+          {onDeleteNode && (
+            <button
+              className="btn-ghost"
+              style={{ color: '#fb7185', borderColor: 'rgba(251,113,133,0.4)' }}
+              onClick={() => {
+                const target = nodes[selected];
+                setSelected(null);
+                onDeleteNode(target.path);
+              }}
+            >
+              삭제
+            </button>
+          )}
         </div>
       )}
     </div>

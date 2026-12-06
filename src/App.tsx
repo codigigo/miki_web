@@ -209,6 +209,57 @@ export const App: React.FC = () => {
     scheduleAutoSync(10_000);
   };
 
+  const handleDeleteNode = async (targetPath: string) => {
+    const targetPage = parsedPages.find((p) => p.path === targetPath);
+    const title = targetPage?.frontmatter.title || targetPath.split('/').pop()?.replace(/\.md$/, '') || targetPath;
+    if (!confirm(`「${title}」 노드를 삭제하고 연결된 위키 링크와 그래프를 다시 구성할까요?`)) return;
+
+    await deleteWorkspacePage(activeWsId, targetPath);
+    if (session.accessToken) {
+      await trashPageOnDrive(session.accessToken, activeWs.name, targetPath).catch(() => {});
+    }
+
+    // 다른 페이지의 깨진 [[링크]] 및 related: 참조 정리
+    const noExt = targetPath.replace(/\.md$/, '');
+    const slug = noExt.split('/').pop() || noExt;
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const bulletRe = new RegExp(`^[ \\t]*[-*][ \\t]*\\[\\[(?:${esc(noExt)}|${esc(targetPath)})(?:\\|[^\\]]+)?\\]\\][ \\t]*\\r?\\n?`, 'gm');
+    const inlineRe = new RegExp(`\\[\\[(?:${esc(noExt)}|${esc(targetPath)})(?:\\|([^\\]]+))?\\]\\]`, 'g');
+    const relatedRe = /^related:\s*\[([^\]]*)\]/m;
+
+    let cleanedCount = 0;
+    const now = Date.now();
+    for (const p of pages) {
+      if (p.path === targetPath || p.path.startsWith('raw/') || ['index.md', 'log.md', 'SCHEMA.md', 'purpose.md'].includes(p.path)) continue;
+      let next = p.raw.replace(bulletRe, '').replace(inlineRe, (_, label) => label || slug);
+      next = next.replace(relatedRe, (_, list: string) => {
+        const kept = list
+          .split(',')
+          .map((x) => x.trim())
+          .filter((x) => x && x.replace(/^["']|["']$/g, '').replace(/\.md$/, '').toLowerCase() !== noExt.toLowerCase());
+        return `related: [${kept.join(', ')}]`;
+      });
+      if (next !== p.raw) {
+        await saveWorkspacePage(activeWsId, p.path, next, now);
+        cleanedCount++;
+      }
+    }
+
+    const refreshed = await listWorkspacePages(activeWsId);
+    setPages(refreshed);
+    if (activePath === targetPath && refreshed[0]) {
+      setActivePath(refreshed[0].path);
+      setEditorText(refreshed[0].raw);
+    }
+    setAiToast({
+      title: '그래프 재구성 완료',
+      detail: cleanedCount > 0 ? `「${title}」 삭제 · 연결 페이지 ${cleanedCount}개 정리` : `「${title}」 노드 삭제됨`,
+      done: true,
+    });
+    window.setTimeout(() => setAiToast(null), 4000);
+    scheduleAutoSync(10_000);
+  };
+
   const handleDeleteActive = async () => {
     if (!confirm(`"${activePath}" 페이지를 삭제할까요?`)) return;
     await deleteWorkspacePage(activeWsId, activePath);
@@ -612,7 +663,7 @@ export const App: React.FC = () => {
             </>
           )}
 
-          {view === 'graph' && <GraphCanvas bundle={graphBundle} onOpenPage={openPage} />}
+          {view === 'graph' && <GraphCanvas bundle={graphBundle} onOpenPage={openPage} onDeleteNode={handleDeleteNode} />}
 
           {view === 'settings' && (
             <div style={{ maxWidth: 560, display: 'flex', flexDirection: 'column', gap: 16 }}>
