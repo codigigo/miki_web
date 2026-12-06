@@ -207,6 +207,42 @@ export async function exportWorkspacePdfReport(
     )
     .join('');
 
+  const detailPages = parsedPages
+    .filter((p) => !p.path.startsWith('raw/') && !['index.md', 'log.md', 'SCHEMA.md', 'purpose.md', 'overview.md'].includes(p.path))
+    .filter((p) => (p.frontmatter.type || '').toLowerCase() !== 'source')
+    .sort((a, b) => a.path.localeCompare(b.path));
+
+  const detailCards = detailPages
+    .map((p, idx) => {
+      const cat = p.path.includes('/') ? p.path.split('/')[0] : '기타';
+      const title = p.frontmatter.title || p.path.split('/').pop()?.replace(/\.md$/, '') || p.path;
+      const tags = p.frontmatter.tags || '';
+      const cleanBody = p.body
+        .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+        .replace(/\[\[([^\]]+)\]\]/g, (_, target: string) => target.split('/').pop() || target)
+        .trim();
+      const bodyHtml = cleanBody
+        .split('\n')
+        .map((line) => {
+          if (line.startsWith('## ')) return `<div style="font-weight:700;color:#0F172A;margin:8px 0 3px">${escHtml(line.slice(3))}</div>`;
+          if (line.startsWith('# ')) return '';
+          if (line.startsWith('- ')) return `<div style="padding-left:10px">• ${escHtml(line.slice(2))}</div>`;
+          if (!line.trim()) return '<div style="height:4px"></div>';
+          return `<div>${escHtml(line)}</div>`;
+        })
+        .join('');
+      const col = PALETTE[idx % PALETTE.length];
+      return `<div class="card" style="border-left:4px solid ${col};margin-bottom:12px;break-inside:avoid">
+        <div style="display:flex;align-items:baseline;gap:8px;margin-bottom:4px">
+          <span style="font-size:11px;font-weight:700;color:${col}">[${escHtml(cat)}]</span>
+          <strong style="font-size:14px;color:#0F172A">${escHtml(title)}</strong>
+          ${tags ? `<span style="font-size:11px;color:#64748B;margin-left:auto">${escHtml(tags)}</span>` : ''}
+        </div>
+        <div style="font-size:12px;line-height:1.65;color:#334155">${bodyHtml || escHtml(p.frontmatter.summary || '(본문 없음)')}</div>
+      </div>`;
+    })
+    .join('');
+
   const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"/>
 <title>MIKI_${escHtml(ws.name)}_Report</title>
 <style>
@@ -273,6 +309,10 @@ export async function exportWorkspacePdfReport(
 
   <h2>07. 워크스페이스 히스토리 타임라인</h2>
   <div class="card">${histRows || '<div style="color:#94A3B8;font-size:12px">기록된 히스토리가 없습니다.</div>'}</div>
+
+  <div class="pb"></div>
+  <h2>08. 워크스페이스 전체 지식 상세 내용 (${detailPages.length}개 페이지)</h2>
+  ${detailCards || '<div class="card" style="color:#94A3B8;font-size:12px">저장된 지식 페이지가 없습니다.</div>'}
 
   <script>window.onload = () => setTimeout(() => window.print(), 300);</script>
 </body></html>`;
