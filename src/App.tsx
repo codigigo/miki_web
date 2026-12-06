@@ -19,7 +19,7 @@ import {
 import { mikiCore, RawPageInput, WikiPage } from './core/mikiCore';
 import { AuthSession, clearSession, loadSavedSession } from './platform/auth';
 import { clearWorkspacePages, deleteWorkspacePage, listWorkspacePages, loadSettings, loadWorkspaces, saveSettings, saveWorkspacePage, saveWorkspaces, seedIfEmpty, WebSettings, Workspace } from './platform/storage';
-import { renameWorkspaceOnDrive, syncAllWorkspacesWithDrive, trashPageOnDrive, trashWorkspaceOnDrive, uploadAttachmentToDrive } from './platform/drive';
+import { renameWorkspaceOnDrive, resetDriveMikiFolder, syncAllWorkspacesWithDrive, trashPageOnDrive, trashWorkspaceOnDrive, uploadAttachmentToDrive } from './platform/drive';
 import { exportWorkspacePdfReport } from './platform/pdfReport';
 
 const PRESET_ICONS = [
@@ -288,6 +288,44 @@ export const App: React.FC = () => {
       await renameWorkspaceOnDrive(session.accessToken, oldName, newName).catch(() => {});
     }
     updateSettings({});
+  };
+
+  const handleResetAllData = async () => {
+    if (!confirm('모든 워크스페이스·위키 문서와 Google Drive의 "Miki" 폴더를 휴지통으로 이동해 깨끗하게 초기화할까요?\n\n(Gemini API 키·테마·Google 로그인은 유지됩니다.)')) {
+      return;
+    }
+    setSyncing(true);
+    setSyncStatus('전체 데이터 초기화 중…');
+    try {
+      if (session.accessToken) {
+        await resetDriveMikiFolder(session.accessToken);
+      }
+      for (const w of workspaces) {
+        await clearWorkspacePages(w.id);
+      }
+      const freshWs: Workspace[] = [{ id: 'default', name: '기본 위키', icon: '📚' }];
+      setWorkspaces(freshWs);
+      saveWorkspaces(freshWs);
+      setActiveWsId('default');
+      setChatItems([]);
+      const freshPages = await seedIfEmpty('default');
+      setPages(freshPages);
+      if (freshPages[0]) {
+        setActivePath(freshPages[0].path);
+        setEditorText(freshPages[0].raw);
+      }
+      if (session.accessToken) {
+        await syncAllWorkspacesWithDrive(session.accessToken, freshWs, 'default');
+      }
+      setSyncStatus('초기화 완료');
+      setView('home');
+      setAiToast({ title: '전체 데이터 초기화 완료', detail: '로컬과 Google Drive가 깨끗하게 초기화되었습니다.', done: true });
+      window.setTimeout(() => setAiToast(null), 4000);
+    } catch (e) {
+      setSyncStatus(e instanceof Error ? e.message : '초기화 오류');
+    } finally {
+      setSyncing(false);
+    }
   };
 
   const handleDeleteWorkspace = async () => {
@@ -748,6 +786,21 @@ export const App: React.FC = () => {
                 <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                   기본 모델 후보 (miki_core): {mikiCore.modelCandidates(settings.provider).slice(0, 3).join(' → ')}
                 </span>
+              </div>
+
+              <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'rgba(251,113,133,0.4)' }}>
+                <strong style={{ fontSize: 14, color: '#fb7185' }}>전체 데이터 초기화</strong>
+                <p style={{ fontSize: 12.5, color: 'var(--text-muted)', lineHeight: 1.5, margin: 0 }}>
+                  브라우저의 모든 워크스페이스·위키 문서와 Google Drive의 <code>Miki</code> 폴더를 휴지통으로 이동해 깨끗하게 초기화합니다. (API 키·테마·Google 로그인은 유지)
+                </p>
+                <button
+                  className="btn-ghost"
+                  disabled={syncing}
+                  style={{ color: '#fb7185', borderColor: 'rgba(251,113,133,0.45)', width: 'fit-content' }}
+                  onClick={handleResetAllData}
+                >
+                  <Trash2 size={14} /> 로컬 + Google Drive 전체 초기화
+                </button>
               </div>
             </div>
           )}

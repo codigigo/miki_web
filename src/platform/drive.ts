@@ -541,4 +541,14 @@ export async function uploadAttachmentToDrive(token: string, wsName: string, fil
   return `attachments/${safeName}`;
 }
 
+/** Google Drive의 Miki 루트 폴더 전체를 휴지통으로 이동 (전체 초기화) */
+export async function resetDriveMikiFolder(token: string): Promise<void> {
+  const safeName = 'Miki';
+  const q = encodeURIComponent(`mimeType='${FOLDER_MIME}' and name='${safeName}' and 'root' in parents and trashed=false`);
+  const list = await driveJson<DriveListResp>(`${DRIVE_API}/files?q=${q}&fields=files(id,name)&spaces=drive&pageSize=20`, token);
+  for (const f of list.files) {
+    await trashDriveItem(token, f.id);
+  }
+}
+
 export { clearWorkspacePages, deleteWorkspacePage };
