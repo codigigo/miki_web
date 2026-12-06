@@ -3,6 +3,7 @@ import {
   BookOpen,
   Cloud,
   Edit3,
+  FileText,
   Home,
   LogOut,
   Network,
@@ -19,6 +20,7 @@ import { mikiCore, RawPageInput, WikiPage } from './core/mikiCore';
 import { AuthSession, clearSession, loadSavedSession } from './platform/auth';
 import { clearWorkspacePages, deleteWorkspacePage, listWorkspacePages, loadSettings, loadWorkspaces, saveSettings, saveWorkspacePage, saveWorkspaces, seedIfEmpty, WebSettings, Workspace } from './platform/storage';
 import { renameWorkspaceOnDrive, syncAllWorkspacesWithDrive, trashPageOnDrive, trashWorkspaceOnDrive, uploadAttachmentToDrive } from './platform/drive';
+import { exportWorkspacePdfReport } from './platform/pdfReport';
 
 const PRESET_ICONS = [
   '📚', '🤖', '📈', '💰', '💻', '🛠', '💡',
@@ -44,6 +46,7 @@ export const App: React.FC = () => {
   const [editorText, setEditorText] = useState<string>('');
 
   const [syncing, setSyncing] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string>('로컬 저장됨');
   const [autoSyncedToken, setAutoSyncedToken] = useState<string | null>(null);
   const autoSyncTimerRef = useRef<number | null>(null);
@@ -518,6 +521,30 @@ export const App: React.FC = () => {
           <span>위키 검색, 페이지 이동…</span>
           <span className="kbd">⌘ K</span>
         </div>
+
+        <button
+          className="pill-btn"
+          disabled={exportingPdf}
+          title="워크스페이스 인포그래픽 PDF 리포트 생성"
+          onClick={async () => {
+            if (exportingPdf) return;
+            setExportingPdf(true);
+            setAiToast({ title: 'PDF 리포트 생성 중…', detail: `${activeWs.name} 인포그래픽 분석 중` });
+            try {
+              await exportWorkspacePdfReport(activeWs, dashboard, graphBundle, pages, parsedPages, settings);
+              setAiToast({ title: 'PDF 리포트 준비 완료', detail: '인쇄 창에서 "PDF로 저장"을 선택하세요', done: true });
+              window.setTimeout(() => setAiToast(null), 4000);
+            } catch (e) {
+              setAiToast(null);
+              alert(e instanceof Error ? e.message : String(e));
+            } finally {
+              setExportingPdf(false);
+            }
+          }}
+        >
+          <FileText size={14} style={{ color: 'var(--primary)' }} />
+          <span>{exportingPdf ? 'PDF 생성 중…' : 'PDF'}</span>
+        </button>
 
         <button className="pill-btn" onClick={handleSync} disabled={syncing} title="Google Drive 동기화">
           {syncing ? <RefreshCw size={14} /> : <Cloud size={14} style={{ color: 'var(--emerald)' }} />}
