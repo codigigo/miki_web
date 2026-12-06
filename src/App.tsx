@@ -807,7 +807,7 @@ export const App: React.FC = () => {
         {/* Right AI Copilot */}
         <aside className="right-pane">
           <div className="right-head">
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Sparkles size={15} style={{ color: 'var(--primary)' }} /> MIKI AI 코파일럿</span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Sparkles size={15} style={{ color: 'var(--primary)' }} /> MIKI AI</span>
             <span style={{ fontSize: 11, color: 'var(--emerald)' }}>{settings.provider}</span>
           </div>
           <div className="chat-feed">

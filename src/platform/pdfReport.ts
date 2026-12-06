@@ -54,7 +54,7 @@ function buildFallback(ws: Workspace, stats: DashboardStats, bundle: GraphBundle
     recommendations: [
       orphans.length > 0 ? `고립 노드(${orphans[0].title})에 관련 키워드 링크를 추가하세요.` : '핵심 허브 주제의 최신 리포트를 추가해 시계열 변화를 추적하세요.',
       '주요 인물과 핵심 키워드 간의 양방향 위키링크를 강화하세요.',
-      'AI 코파일럿에서 도출된 인사이트를 위키 페이지로 저장해 2차 지식으로 축적하세요.',
+      'MIKI AI에서 도출된 인사이트를 위키 페이지로 저장해 2차 지식으로 축적하세요.',
     ],
   };
 }
