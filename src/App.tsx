@@ -308,6 +308,7 @@ export const App: React.FC = () => {
       }
       for (const w of workspaces) {
         await clearWorkspacePages(w.id);
+        try { localStorage.removeItem(`miki_web_synced_paths::${w.id}`); } catch { /* ignore */ }
       }
       const freshWs: Workspace[] = [{ id: 'default', name: '기본 위키', icon: '📚' }];
       setWorkspaces(freshWs);
@@ -388,6 +389,11 @@ export const App: React.FC = () => {
       );
     } catch (e) {
       const msg = e instanceof Error ? e.message : '동기화 오류';
+      if (msg.includes('401')) {
+        clearSession(session);
+        setSession(null);
+        return;
+      }
       setSyncStatus(msg);
       if (msg.includes('저장 공간이 부족')) alert(msg);
     } finally {
@@ -413,9 +419,17 @@ export const App: React.FC = () => {
 
   const handleIngest = async () => {
     if ((!ingestBody.trim() && !ingestFile) || ingesting) return;
+    const hasKey = Boolean((settings.apiKeys[settings.provider] || '').trim());
+    if (!hasKey) {
+      alert(`AI 정리를 위해 설정에서 ${settings.provider} API 키를 입력하거나, 상단 동기화 버튼으로 모바일의 API 키를 먼저 불러와 주세요.`);
+      setIngestOpen(false);
+      setView('settings');
+      return;
+    }
     setIngesting(true);
-    const titleHint = ingestTitle.trim() || ingestFile?.name.replace(/\.[^.]+$/, '') || '새 지식';
-    setAiToast({ title: 'MIKI AI · 위키 정리 중…', detail: titleHint });
+    const titleHint = ingestTitle.trim() || ingestFile?.name.replace(/\.[^.]+$/, '') || '';
+    const toastDetail = titleHint || ingestBody.trim().slice(0, 40);
+    setAiToast({ title: 'MIKI AI · 위키 정리 중…', detail: toastDetail });
     try {
       let bodyText = ingestBody.trim();
       let attachmentNote = '';
@@ -431,54 +445,32 @@ export const App: React.FC = () => {
           bodyText = `원본 파일: ${ingestFile.name} (${Math.round(ingestFile.size / 1024)}KB)${attachmentNote}`;
         }
       }
-      const hasKey = Boolean((settings.apiKeys[settings.provider] || '').trim());
-      if (hasKey) {
-        setAiToast({ title: 'MIKI AI · 영상·자료 분석 및 그래프 노드 생성 중…', detail: titleHint });
-        const res = await ingestToWiki(settings, pages, titleHint, bodyText + attachmentNote);
-        const now = Date.now();
-        for (const item of res.pages) {
-          await saveWorkspacePage(activeWsId, item.path, item.raw, now);
-        }
-        // log.md 업데이트
-        const curLog = pages.find((p) => p.path === 'log.md')?.raw || '# 작업 기록 (log)\n';
-        const stamp = new Date(now).toISOString().slice(0, 16).replace('T', ' ');
-        const logEntry = `\n## [${stamp}] ingest | ${res.logSummary}\n${res.pages.map((p) => `- [[${p.path.replace(/\.md$/, '')}|${p.title}]]`).join('\n')}\n`;
-        await saveWorkspacePage(activeWsId, 'log.md', curLog.trimEnd() + '\n' + logEntry, now);
+      setAiToast({ title: 'MIKI AI · 영상·자료 분석 및 그래프 노드 생성 중…', detail: toastDetail });
+      const res = await ingestToWiki(settings, pages, titleHint, bodyText + attachmentNote);
+      const now = Date.now();
+      for (const item of res.pages) {
+        await saveWorkspacePage(activeWsId, item.path, item.raw, now);
+      }
+      // log.md 업데이트
+      const curLog = pages.find((p) => p.path === 'log.md')?.raw || '# 작업 기록 (log)\n';
+      const stamp = new Date(now).toISOString().slice(0, 16).replace('T', ' ');
+      const logEntry = `\n## [${stamp}] ingest | ${res.logSummary}\n${res.pages.map((p) => `- [[${p.path.replace(/\.md$/, '')}|${p.title}]]`).join('\n')}\n`;
+      await saveWorkspacePage(activeWsId, 'log.md', curLog.trimEnd() + '\n' + logEntry, now);
 
-        const nextPages = await listWorkspacePages(activeWsId);
-        setPages(nextPages);
-        const firstNonSource = res.pages.find((p) => !/type:\s*source/i.test(p.raw)) || res.pages[0];
-        if (firstNonSource) {
-          setActivePath(firstNonSource.path);
-          setEditorText(firstNonSource.raw);
-        }
-        setIngestTitle('');
-        setIngestBody('');
-        setIngestFile(null);
-        setIngestOpen(false);
-        setView('graph');
-        setAiToast({ title: `위키에 반영됨 · ${res.pages.length}개 노드 생성`, detail: res.logSummary, done: true });
-        window.setTimeout(() => setAiToast(null), 4500);
-        scheduleAutoSync(10_000);
-        return;
-      } else {
-        const title = titleHint || bodyText.split('\n')[0].slice(0, 40);
-        const slug = mikiCore.slugify(title);
-        const path = `개념/${slug}.md`;
-        const today = new Date().toISOString().slice(0, 10);
-        const raw = `---\ntitle: "${title.replace(/"/g, '\\"')}"\ntype: concept\ntags: [메모]\ncreated: ${today}\nupdated: ${today}\n---\n\n# ${title}\n\n${bodyText}${attachmentNote}\n`;
-        await saveWorkspacePage(activeWsId, path, raw);
-        setPages(await listWorkspacePages(activeWsId));
-        setActivePath(path);
-        setEditorText(raw);
+      const nextPages = await listWorkspacePages(activeWsId);
+      setPages(nextPages);
+      const firstNonSource = res.pages.find((p) => !/type:\s*source/i.test(p.raw)) || res.pages[0];
+      if (firstNonSource) {
+        setActivePath(firstNonSource.path);
+        setEditorText(firstNonSource.raw);
       }
       setIngestTitle('');
       setIngestBody('');
       setIngestFile(null);
       setIngestOpen(false);
-      setView('editor');
-      setAiToast({ title: '위키에 반영됨', detail: titleHint, done: true });
-      window.setTimeout(() => setAiToast(null), 4000);
+      setView('graph');
+      setAiToast({ title: `위키에 반영됨 · ${res.pages.length}개 노드 생성`, detail: res.logSummary, done: true });
+      window.setTimeout(() => setAiToast(null), 4500);
       scheduleAutoSync(10_000);
     } catch (e) {
       setAiToast(null);

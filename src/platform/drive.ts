@@ -280,6 +280,34 @@ async function syncSettingsWithDrive(
   return { settings: mergedSettings, workspaces: mergedWorkspaces };
 }
 
+const SYNCED_PATHS_PREFIX = 'miki_web_synced_paths::';
+
+function loadSyncedPaths(wsId: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(SYNCED_PATHS_PREFIX + wsId);
+    if (raw) return new Set(JSON.parse(raw) as string[]);
+  } catch {
+    // ignore
+  }
+  return new Set();
+}
+
+function saveSyncedPaths(wsId: string, paths: Iterable<string>): void {
+  try {
+    localStorage.setItem(SYNCED_PATHS_PREFIX + wsId, JSON.stringify(Array.from(paths)));
+  } catch {
+    // ignore
+  }
+}
+
+function clearSyncedPaths(wsId: string): void {
+  try {
+    localStorage.removeItem(SYNCED_PATHS_PREFIX + wsId);
+  } catch {
+    // ignore
+  }
+}
+
 async function syncOneFolder(
   token: string,
   wsId: string,
@@ -295,6 +323,7 @@ async function syncOneFolder(
     localList = [];
   }
 
+  const prevSynced = loadSyncedPaths(wsId);
   const localMap = new Map(localList.map((p) => [p.path, p]));
   let uploaded = 0;
   let downloaded = 0;
@@ -310,8 +339,14 @@ async function syncOneFolder(
       downloaded++;
     } else if (local && !remote) {
       if (skipUploadIfDemoSeed && isDemoSeedOnly(localList)) continue;
-      await uploadText(token, wsFolderId, path, local.raw);
-      uploaded++;
+      if (prevSynced.has(path)) {
+        // 모바일/Drive에서 삭제된 파일 → 로컬 캐시에서도 제거 (되살아남 방지)
+        await deleteWorkspacePage(wsId, path);
+        downloaded++;
+      } else {
+        await uploadText(token, wsFolderId, path, local.raw);
+        uploaded++;
+      }
     } else if (remote && local) {
       const rTime = remote.modifiedTime ? Date.parse(remote.modifiedTime) : 0;
       if (path === 'log.md') {
@@ -336,7 +371,9 @@ async function syncOneFolder(
     }
   }
 
-  return { uploaded, downloaded, pages: await listWorkspacePages(wsId) };
+  const finalPages = await listWorkspacePages(wsId);
+  saveSyncedPaths(wsId, finalPages.map((p) => p.path));
+  return { uploaded, downloaded, pages: finalPages };
 }
 
 const MIN_REQUIRED_BYTES = 1024 * 1024; // 1MB
@@ -381,11 +418,21 @@ export async function syncAllWorkspacesWithDrive(
   for (const w of currentWorkspaces) {
     const matched = remoteByName.get(w.name.toLowerCase());
     if (matched) {
-      folderIdByWsId.set(w.id, matched.id);
-      finalWorkspaces.push(w);
+      const expectedId = matched.name === '기본 위키' ? 'default' : `ws_${matched.id}`;
+      if (w.id.startsWith('ws_') && w.id !== expectedId) {
+        // 모바일/Drive 초기화 후 같은 이름으로 새로 생성된 폴더 → 구 IndexedDB 캐시 정리
+        await clearWorkspacePages(w.id);
+        clearSyncedPaths(w.id);
+        folderIdByWsId.set(expectedId, matched.id);
+        finalWorkspaces.push({ ...w, id: expectedId });
+      } else {
+        folderIdByWsId.set(w.id, matched.id);
+        finalWorkspaces.push(w);
+      }
     } else if (remoteFolders.length > 0 && (w.id.startsWith('ws_') || w.id === 'default')) {
       // 모바일/Drive에서 삭제된 워크스페이스 → 로컬 캐시도 함께 정리해 Drive에 되살리지 않음
       await clearWorkspacePages(w.id);
+      clearSyncedPaths(w.id);
     } else {
       // 웹에서 방금 새로 만든 미동기화 로컬 워크스페이스(ws-<timestamp>)만 유지
       finalWorkspaces.push(w);
